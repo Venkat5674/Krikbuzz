@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Environment variables (never commit real secrets)
+.env
+.env.local
+.env.*.local
+
+# Build & coverage outputs
+dist/
+build/
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
