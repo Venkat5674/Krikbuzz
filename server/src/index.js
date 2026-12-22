@@ -9,7 +9,8 @@ import healthRouter from './routes/health.js';
 import authRouter from './routes/auth.js';
 import matchesRouter from './routes/matches.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
-import { startSimulator, stopSimulator } from './services/simulator.js';
+import { ballEmitter, startSimulator, stopSimulator } from './services/simulator.js';
+import { initWebSocketHub, broadcastToMatch, closeWebSocketHub } from './ws/hub.js';
 
 export function createApp() {
   const app = express();
@@ -43,11 +44,17 @@ export async function startServer() {
   await connectDatabase();
 
   const app = createApp();
-  // Create an explicit HTTP server so Day 2 can attach the `ws` WebSocketServer to the same port.
+  // Attach the native `ws` WebSocket hub to the same HTTP server/port as Express.
   const server = http.createServer(app);
+  initWebSocketHub(server);
+
+  const onBall = (eventPayload) => {
+    broadcastToMatch(eventPayload.matchId, eventPayload);
+  };
+  ballEmitter.on('ball', onBall);
 
   server.listen(env.port, () => {
-    console.log(`[server] Krikbuzz Live API listening on http://localhost:${env.port}`);
+    console.log(`[server] Krikbuzz Live API + WS listening on http://localhost:${env.port}`);
   });
 
   startSimulator();
@@ -55,6 +62,8 @@ export async function startServer() {
   const shutdown = async (signal) => {
     console.log(`\n[server] Received ${signal}, shutting down gracefully...`);
     stopSimulator();
+    ballEmitter.off('ball', onBall);
+    await closeWebSocketHub();
     server.close(async () => {
       await disconnectDatabase();
       process.exit(0);

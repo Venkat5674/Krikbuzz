@@ -1,9 +1,11 @@
+import { EventEmitter } from 'node:events';
 import { Match } from '../models/Match.js';
 import { Ball } from '../models/Ball.js';
 import { env } from '../config/env.js';
-import { computeInningsScorecard } from './scorecard.js';
+import { computeInningsScorecard, computeMatchScorecard } from './scorecard.js';
 
 export const DEMO_MATCH_ID = 'demo';
+export const ballEmitter = new EventEmitter();
 const MAX_OVERS_PER_INNINGS = 5;
 const MAX_WICKETS = 10;
 
@@ -163,7 +165,7 @@ export async function stepDemoSimulator() {
         { new: true }
       );
       console.log(`[simulator] Demo match restarted (loop #${restarted.loopCount})`);
-      return null;
+      return { restarted: true, match: restarted.toJSON() };
     }
 
     // Transition from innings_break to 2nd innings before bowling the next ball.
@@ -235,16 +237,20 @@ export async function stepDemoSimulator() {
 
     let nextStatus = 'live';
     let nextOver = Math.min(MAX_OVERS_PER_INNINGS, Math.floor(newLegalBalls / 6) + 1);
+    let firstInningsBalls = [];
 
     if (currentInnings === 1) {
       if (newLegalBalls >= maxLegalBalls || newWickets >= MAX_WICKETS) {
         nextStatus = 'innings_break';
       }
     } else {
-      const firstInningsBalls = await Ball.find({
+      firstInningsBalls = await Ball.find({
         matchId: DEMO_MATCH_ID,
         innings: 1,
-      }).lean();
+      })
+        .sort({ seq: 1 })
+        .select('-_id -__v')
+        .lean();
       const firstInningsScore = computeInningsScorecard(firstInningsBalls);
       const target = firstInningsScore.runs + 1;
 
@@ -258,11 +264,29 @@ export async function stepDemoSimulator() {
       { $set: { status: nextStatus, currentOver: nextOver } }
     );
 
+    const ballPayload = ballDoc.toJSON();
+    const allMatchBalls =
+      currentInnings === 1
+        ? [...inningsBalls, ballPayload]
+        : [...firstInningsBalls, ...inningsBalls, ballPayload];
+    const scorecard = computeMatchScorecard(allMatchBalls, currentInnings);
+
+    const eventPayload = {
+      type: 'ball',
+      seq: ballPayload.seq,
+      matchId: DEMO_MATCH_ID,
+      ball: ballPayload,
+      scorecard,
+    };
+
+    // Emit immediately after MongoDB persistence so WS hub fans out in <1s.
+    ballEmitter.emit('ball', eventPayload);
+
     if (typeof ballListener === 'function') {
-      ballListener(ballDoc.toJSON());
+      ballListener(eventPayload);
     }
 
-    return ballDoc;
+    return eventPayload;
   } catch (error) {
     console.error('[simulator] Tick error:', error.message);
     return null;
@@ -288,6 +312,21 @@ export function startSimulator({ onBall } = {}) {
     .catch((err) => {
       console.error('[simulator] Failed to initialize demo match:', err.message);
     });
+}
+
+export async function resetDemoSimulator() {
+  await ensureDemoMatch();
+  await Ball.deleteMany({ matchId: DEMO_MATCH_ID });
+  const restarted = await Match.findOneAndUpdate(
+    { matchId: DEMO_MATCH_ID },
+    {
+      $set: { status: 'live', currentInnings: 1, currentOver: 1 },
+      $inc: { loopCount: 1 },
+    },
+    { new: true }
+  );
+  console.log(`[simulator] Demo match manually reset (loop #${restarted.loopCount})`);
+  return restarted.toJSON();
 }
 
 export function stopSimulator() {

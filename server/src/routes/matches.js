@@ -2,6 +2,12 @@ import { Router } from 'express';
 import { Match } from '../models/Match.js';
 import { Ball } from '../models/Ball.js';
 import { computeMatchScorecard } from '../services/scorecard.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import {
+  DEMO_MATCH_ID,
+  stepDemoSimulator,
+  resetDemoSimulator,
+} from '../services/simulator.js';
 
 const router = Router();
 
@@ -87,6 +93,54 @@ router.get('/:id/balls', async (req, res, next) => {
       .lean();
 
     return res.status(200).json({ balls });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * POST /api/matches/:id/simulate
+ * Admin-only endpoint to manually advance or reset the demo match simulation.
+ * Triggers the exact same MongoDB + ballEmitter -> WebSocket fan-out pipeline.
+ */
+router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (id !== DEMO_MATCH_ID) {
+      return res.status(404).json({ error: `Simulation is only supported for match "${DEMO_MATCH_ID}"` });
+    }
+
+    const action = req.body?.action === 'reset' ? 'reset' : 'step';
+
+    if (action === 'reset') {
+      const match = await resetDemoSimulator();
+      return res.status(200).json({
+        ok: true,
+        action: 'reset',
+        matchId: id,
+        match,
+      });
+    }
+
+    let result = await stepDemoSimulator();
+
+    // If the previous match just transitioned out of completed on this step, immediately bowl ball 1.
+    if (result?.restarted) {
+      result = await stepDemoSimulator();
+    }
+
+    if (!result) {
+      return res.status(409).json({ error: 'Simulation step already in progress, try again' });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      action: 'step',
+      matchId: id,
+      seq: result.seq,
+      ball: result.ball,
+      scorecard: result.scorecard,
+    });
   } catch (error) {
     return next(error);
   }

@@ -29,10 +29,11 @@ Real-time, mobile-first cricket match centre with AI built for the **India AI Op
    - **Fan:** `fan@krikbuzz.live` / `Fan@1234`
    - **Match:** `matchId: "demo"`
 
-4. **Run unit tests (Scorecard engine):**
+4. **Run unit tests & Day 2 WebSocket load test:**
    ```bash
    cd server
    npm test
+   npm run test:ws
    ```
 
 5. **Start the server:**
@@ -44,8 +45,8 @@ Real-time, mobile-first cricket match centre with AI built for the **India AI Op
 ## Feature Status
 
 - **Day 1 (Complete):** Project scaffold, MongoDB schemas & compound indexes, JWT Auth + RBAC (`fan` | `admin`), Scorecard calculation engine + unit tests, 3-second Demo Ball Simulator, and Day 1 REST endpoints (`/api/health`, `/api/auth/signup`, `/api/auth/login`, `/api/matches`, `/api/matches/:id/balls`).
-- **Day 2 (Planned):** Native WebSocket hub (`/ws`) with zero-loss reconnect replay, predictions & leaderboard, manual simulation endpoint.
-- **Day 3 (Planned):** Grounded AI commentary, Ask the Match, moderated fan chat.
+- **Day 2 (Complete):** Native `ws` hub (`/ws?matchId=<id>&since=<seq>`) with 3-phase `BUFFERING -> DB REPLAY -> LIVE` state machine, 30s ping/pong heartbeat, admin-only `POST /api/matches/:id/simulate`, and 50-client fan-out latency & reconnect replay test (`npm run test:ws`).
+- **Day 3 (Planned):** Predictions & leaderboard scoring, moderated fan chat, grounded Gemini AI commentary, and Ask the Match.
 - **Day 4–5 (Planned):** Mobile-first client UI, deployment, and load testing.
 
 ## AI Usage Log
