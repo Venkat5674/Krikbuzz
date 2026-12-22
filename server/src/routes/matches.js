@@ -114,6 +114,9 @@ router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, next) =
 
     if (action === 'reset') {
       const match = await resetDemoSimulator();
+      if (!match) {
+        return res.status(409).json({ error: 'Simulation step already in progress, try again' });
+      }
       return res.status(200).json({
         ok: true,
         action: 'reset',

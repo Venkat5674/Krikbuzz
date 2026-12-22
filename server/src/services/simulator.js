@@ -162,7 +162,7 @@ export async function stepDemoSimulator() {
           $set: { status: 'live', currentInnings: 1, currentOver: 1 },
           $inc: { loopCount: 1 },
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
       console.log(`[simulator] Demo match restarted (loop #${restarted.loopCount})`);
       return { restarted: true, match: restarted.toJSON() };
@@ -195,7 +195,7 @@ export async function stepDemoSimulator() {
     const updatedMatch = await Match.findOneAndUpdate(
       { matchId: DEMO_MATCH_ID },
       { $inc: { lastSeq: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     const seq = updatedMatch.lastSeq;
@@ -295,38 +295,46 @@ export async function stepDemoSimulator() {
   }
 }
 
-export function startSimulator({ onBall } = {}) {
+export async function startSimulator({ onBall } = {}) {
   if (simulatorTimer) {
     return;
   }
   ballListener = onBall || null;
 
-  ensureDemoMatch()
-    .then(() => {
-      const intervalMs = env.simulatorIntervalMs;
-      console.log(`[simulator] Starting demo ball simulator (1 delivery / ${intervalMs}ms)`);
-      simulatorTimer = setInterval(() => {
-        void stepDemoSimulator();
-      }, intervalMs);
-    })
-    .catch((err) => {
-      console.error('[simulator] Failed to initialize demo match:', err.message);
-    });
+  try {
+    await ensureDemoMatch();
+    const intervalMs = env.simulatorIntervalMs;
+    console.log(`[simulator] Starting demo ball simulator (1 delivery / ${intervalMs}ms)`);
+    simulatorTimer = setInterval(() => {
+      void stepDemoSimulator();
+    }, intervalMs);
+  } catch (err) {
+    console.error('[simulator] Failed to initialize demo match:', err.message);
+  }
 }
 
 export async function resetDemoSimulator() {
-  await ensureDemoMatch();
-  await Ball.deleteMany({ matchId: DEMO_MATCH_ID });
-  const restarted = await Match.findOneAndUpdate(
-    { matchId: DEMO_MATCH_ID },
-    {
-      $set: { status: 'live', currentInnings: 1, currentOver: 1 },
-      $inc: { loopCount: 1 },
-    },
-    { new: true }
-  );
-  console.log(`[simulator] Demo match manually reset (loop #${restarted.loopCount})`);
-  return restarted.toJSON();
+  if (isTickInFlight) {
+    return null;
+  }
+  isTickInFlight = true;
+
+  try {
+    await ensureDemoMatch();
+    await Ball.deleteMany({ matchId: DEMO_MATCH_ID });
+    const restarted = await Match.findOneAndUpdate(
+      { matchId: DEMO_MATCH_ID },
+      {
+        $set: { status: 'live', currentInnings: 1, currentOver: 1 },
+        $inc: { loopCount: 1 },
+      },
+      { returnDocument: 'after' }
+    );
+    console.log(`[simulator] Demo match manually reset (loop #${restarted.loopCount})`);
+    return restarted.toJSON();
+  } finally {
+    isTickInFlight = false;
+  }
 }
 
 export function stopSimulator() {

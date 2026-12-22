@@ -177,7 +177,13 @@ export function broadcastToMatch(matchId, payload) {
       ws.lastSentSeq = payload.seq;
     }
 
-    ws.send(raw);
+    try {
+      ws.send(raw);
+    } catch (error) {
+      console.error(`[ws] Broadcast send error on match "${matchId}":`, error.message);
+      removeFromRoom(ws);
+      ws.terminate();
+    }
   }
 }
 

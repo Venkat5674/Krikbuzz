@@ -53,11 +53,11 @@ export async function startServer() {
   };
   ballEmitter.on('ball', onBall);
 
+  await startSimulator();
+
   server.listen(env.port, () => {
     console.log(`[server] Krikbuzz Live API + WS listening on http://localhost:${env.port}`);
   });
-
-  startSimulator();
 
   const shutdown = async (signal) => {
     console.log(`\n[server] Received ${signal}, shutting down gracefully...`);
