@@ -15,3 +15,6 @@ coverage/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local interview notes (do not commit to GitHub)
+INTERVIEW_BUGS_AND_FIXES.md

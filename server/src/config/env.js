@@ -31,6 +31,8 @@ export const env = {
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
+  geminiModelFast: process.env.GEMINI_MODEL_FAST || 'gemini-3.5-flash-lite',
+  geminiModelQa: process.env.GEMINI_MODEL_QA || 'gemini-3.5-flash-lite',
   simulatorIntervalMs: parsePositiveInt(process.env.SIMULATOR_INTERVAL_MS, 3000),
 };
 

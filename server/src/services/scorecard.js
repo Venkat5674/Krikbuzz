@@ -115,3 +115,132 @@ export function computeMatchScorecard(balls = [], currentInnings = 1) {
     innings,
   };
 }
+
+/**
+ * Maps total runs conceded in an over to its prediction bucket.
+ */
+export function getOverBucket(runs) {
+  const safeRuns = Math.max(0, Number(runs) || 0);
+  if (safeRuns <= 5) return '0-5';
+  if (safeRuns <= 10) return '6-10';
+  return '11+';
+}
+
+/**
+ * Deterministically aggregates exact match statistics from persisted balls into a compact
+ * JSON snapshot for grounded "Ask the Match" Q&A (never sends raw ball-by-ball logs to LLM).
+ */
+export function buildMatchStatsSnapshot(match, balls = []) {
+  const currentInnings = match?.currentInnings || 1;
+  const scorecard = computeMatchScorecard(balls, currentInnings);
+
+  const battersMap = new Map();
+  const bowlersMap = new Map();
+  const phasesMap = new Map();
+
+  for (const ball of balls) {
+    const innings = Number(ball.innings || 1);
+    const over = Number(ball.over || 1);
+    const totalRuns = getBallTotalRuns(ball);
+    const batRuns = Number(ball.runs || 0);
+    const legal = isLegalDelivery(ball);
+
+    // Batter stats (wides are not balls faced; bat runs come from ball.runs).
+    const batterKey = `${innings}:${ball.batter}`;
+    if (!battersMap.has(batterKey)) {
+      battersMap.set(batterKey, {
+        innings,
+        name: ball.batter,
+        runs: 0,
+        ballsFaced: 0,
+        fours: 0,
+        sixes: 0,
+        dismissed: false,
+      });
+    }
+    const batterStats = battersMap.get(batterKey);
+    batterStats.runs += batRuns;
+    if (ball.extraType !== 'wide') {
+      batterStats.ballsFaced += 1;
+    }
+    if (batRuns === 4) batterStats.fours += 1;
+    if (batRuns === 6) batterStats.sixes += 1;
+    if (ball.isWicket) {
+      batterStats.dismissed = true;
+      batterStats.dismissalType = ball.dismissalType || 'out';
+    }
+
+    // Bowler stats (wides and noballs count against bowler runs; byes/legbyes do not).
+    const bowlerKey = `${innings}:${ball.bowler}`;
+    if (!bowlersMap.has(bowlerKey)) {
+      bowlersMap.set(bowlerKey, {
+        innings,
+        name: ball.bowler,
+        legalBalls: 0,
+        runsConceded: 0,
+        wickets: 0,
+      });
+    }
+    const bowlerStats = bowlersMap.get(bowlerKey);
+    const bowlerExtra =
+      ball.extraType === 'wide' || ball.extraType === 'noball'
+        ? Number(ball.extraRuns ?? ball.extras ?? 0)
+        : 0;
+    bowlerStats.runsConceded += batRuns + bowlerExtra;
+    if (legal) bowlerStats.legalBalls += 1;
+    if (ball.isWicket) bowlerStats.wickets += 1;
+
+    // Phase totals (Over 1-2: Powerplay, 3-4: Middle, 5+: Death for T5 demo; scales to T20 too).
+    const phaseName = over <= 2 ? 'early_overs_1_2' : over <= 4 ? 'middle_overs_3_4' : 'death_overs_5_plus';
+    const phaseKey = `${innings}:${phaseName}`;
+    if (!phasesMap.has(phaseKey)) {
+      phasesMap.set(phaseKey, { innings, phase: phaseName, runs: 0, wickets: 0, legalBalls: 0 });
+    }
+    const phaseStats = phasesMap.get(phaseKey);
+    phaseStats.runs += totalRuns;
+    if (ball.isWicket) phaseStats.wickets += 1;
+    if (legal) phaseStats.legalBalls += 1;
+  }
+
+  const batters = Array.from(battersMap.values())
+    .map((b) => ({
+      ...b,
+      strikeRate: b.ballsFaced > 0 ? ((b.runs / b.ballsFaced) * 100).toFixed(2) : '0.00',
+    }))
+    .sort((a, b) => b.runs - a.runs || a.ballsFaced - b.ballsFaced);
+
+  const bowlers = Array.from(bowlersMap.values())
+    .map((bw) => ({
+      innings: bw.innings,
+      name: bw.name,
+      overs: formatOvers(bw.legalBalls),
+      runsConceded: bw.runsConceded,
+      wickets: bw.wickets,
+      economy: computeRunRate(bw.runsConceded, bw.legalBalls),
+    }))
+    .sort((a, b) => b.wickets - a.wickets || Number(a.economy) - Number(b.economy));
+
+  const phaseTotals = Array.from(phasesMap.values()).map((p) => ({
+    innings: p.innings,
+    phase: p.phase,
+    runs: p.runs,
+    wickets: p.wickets,
+    overs: formatOvers(p.legalBalls),
+    runRate: computeRunRate(p.runs, p.legalBalls),
+  }));
+
+  return {
+    matchId: match?.matchId || 'demo',
+    title: match?.title || 'Live Match',
+    teams: match?.teams?.length ? match.teams : [match?.teamA, match?.teamB].filter(Boolean),
+    status: match?.status || 'live',
+    currentInnings,
+    currentOver: match?.currentOver || 1,
+    totalDeliveriesRecorded: balls.length,
+    scorecard,
+    topScorer: batters[0] || null,
+    batters,
+    bowlers,
+    phaseTotals,
+  };
+}
