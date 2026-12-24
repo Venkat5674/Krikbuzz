@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { createHybridModel } from '../config/inMemoryDb.js';
 
 const chatMessageSchema = new mongoose.Schema(
   {
@@ -42,4 +43,7 @@ const chatMessageSchema = new mongoose.Schema(
 // Optimizes recent chat history queries per match.
 chatMessageSchema.index({ matchId: 1, createdAt: -1 });
 
-export const ChatMessage = mongoose.model('ChatMessage', chatMessageSchema);
+const ChatMessageModel = mongoose.model('ChatMessage', chatMessageSchema);
+export const ChatMessage = createHybridModel(ChatMessageModel, 'chatmessages', {
+  includeIdInJson: true,
+});

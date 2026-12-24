@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
@@ -23,12 +24,15 @@ function parsePositiveInt(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+const resolvedJwtSecret = process.env.JWT_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const usingEphemeralJwtSecret = !process.env.JWT_SECRET?.trim();
+
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
-  port: parsePositiveInt(process.env.PORT, 4000),
-  clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+  port: parsePositiveInt(process.env.PORT, 3000),
+  clientOrigin: process.env.CLIENT_ORIGIN || '*',
   mongodbUri: process.env.MONGODB_URI || '',
-  jwtSecret: process.env.JWT_SECRET || '',
+  jwtSecret: resolvedJwtSecret,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModelFast: process.env.GEMINI_MODEL_FAST || 'gemini-3.5-flash-lite',
@@ -37,23 +41,14 @@ export const env = {
 };
 
 /**
- * Validates required runtime environment variables without ever supplying hardcoded secrets.
+ * Validates runtime environment variables and warns when running with ephemeral/fallback defaults.
  */
 export function validateEnv({ requireMongo = true, requireJwt = true } = {}) {
-  const missing = [];
-
   if (requireMongo && !env.mongodbUri.trim()) {
-    missing.push('MONGODB_URI');
+    console.warn('[env] MONGODB_URI is not set — in-memory database fallback will be used');
   }
-  if (requireJwt && !env.jwtSecret.trim()) {
-    missing.push('JWT_SECRET');
-  }
-
-  if (missing.length > 0) {
-    throw new Error(
-      `Missing required environment variable(s): ${missing.join(', ')}. ` +
-        'Copy .env.example to .env and provide valid values.'
-    );
+  if (requireJwt && usingEphemeralJwtSecret) {
+    console.warn('[env] JWT_SECRET is not set — using an ephemeral random secret for this process');
   }
 
   console.log(

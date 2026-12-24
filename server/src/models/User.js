@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { createHybridModel } from '../config/inMemoryDb.js';
 
 const userSchema = new mongoose.Schema(
   {
@@ -39,4 +40,10 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-export const User = mongoose.model('User', userSchema);
+const UserModel = mongoose.model('User', userSchema);
+export const User = createHybridModel(UserModel, 'users', {
+  defaults: () => ({ role: 'fan' }),
+  hiddenFields: ['passwordHash'],
+  uniqueIndexes: [['email']],
+  includeIdInJson: true,
+});

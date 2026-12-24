@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { createHybridModel } from '../config/inMemoryDb.js';
 
 const matchSchema = new mongoose.Schema(
   {
@@ -69,4 +70,19 @@ matchSchema.pre('save', function syncTeams(next) {
   next();
 });
 
-export const Match = mongoose.model('Match', matchSchema);
+const MatchModel = mongoose.model('Match', matchSchema);
+export const Match = createHybridModel(MatchModel, 'matches', {
+  defaults: () => ({
+    status: 'live',
+    currentInnings: 1,
+    currentOver: 1,
+    lastSeq: 0,
+    loopCount: 0,
+  }),
+  uniqueIndexes: [['matchId']],
+  onBeforeSave(doc) {
+    if ((!doc.teams || doc.teams.length === 0) && doc.teamA && doc.teamB) {
+      doc.teams = [doc.teamA, doc.teamB];
+    }
+  },
+});

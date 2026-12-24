@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { createHybridModel } from '../config/inMemoryDb.js';
 
 const predictionSchema = new mongoose.Schema(
   {
@@ -50,4 +51,12 @@ const predictionSchema = new mongoose.Schema(
 // Allows at most one prediction per user per over per innings in a match.
 predictionSchema.index({ matchId: 1, userId: 1, innings: 1, over: 1 }, { unique: true });
 
-export const Prediction = mongoose.model('Prediction', predictionSchema);
+const PredictionModel = mongoose.model('Prediction', predictionSchema);
+export const Prediction = createHybridModel(PredictionModel, 'predictions', {
+  defaults: () => ({
+    pointsAwarded: 0,
+    scored: false,
+  }),
+  uniqueIndexes: [['matchId', 'userId', 'innings', 'over']],
+  includeIdInJson: true,
+});

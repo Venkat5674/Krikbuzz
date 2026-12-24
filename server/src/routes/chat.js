@@ -20,6 +20,29 @@ export function createChatRouter() {
   const chatRateLimiter = createRateLimiter({ maxRequests: 5, windowMs: 10_000 });
 
   /**
+   * GET /api/matches/:id/chat
+   * Returns the latest 50 moderated chat messages sorted ascending by createdAt.
+   */
+  router.get('/:id/chat', async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const matchExists = await Match.exists({ matchId: id });
+      if (!matchExists) {
+        return res.status(404).json({ error: `Match "${id}" not found` });
+      }
+
+      const recentDocs = await ChatMessage.find({ matchId: id })
+        .sort({ createdAt: -1 })
+        .limit(50);
+
+      const messages = recentDocs.reverse().map((doc) => doc.toJSON());
+      return res.status(200).json({ messages });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  /**
    * POST /api/matches/:id/chat
    * Enforces Bearer JWT, 5 msgs / 10s sliding-window rate limit (429), and AI moderation (422)
    * before persisting to MongoDB and broadcasting to the match WS room.

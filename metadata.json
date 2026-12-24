@@ -1,0 +1,8 @@
+{
+  "name": "Krikbuzz Live",
+  "description": "Real-time cricket match centre backend with REST API, WebSocket ball streaming, over predictions, AI chat moderation, and grounded match Q&A.",
+  "requestFramePermissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

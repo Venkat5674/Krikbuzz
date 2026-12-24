@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { createHybridModel } from '../config/inMemoryDb.js';
 
 const ballSchema = new mongoose.Schema(
   {
@@ -90,4 +91,15 @@ const ballSchema = new mongoose.Schema(
 // Enforces strictly unique delivery sequence numbers per match for deterministic replay.
 ballSchema.index({ matchId: 1, seq: 1 }, { unique: true });
 
-export const Ball = mongoose.model('Ball', ballSchema);
+const BallModel = mongoose.model('Ball', ballSchema);
+export const Ball = createHybridModel(BallModel, 'balls', {
+  defaults: () => ({
+    innings: 1,
+    extraRuns: 0,
+    extraType: 'none',
+    isWicket: false,
+    dismissalType: null,
+    commentary: '',
+  }),
+  uniqueIndexes: [['matchId', 'seq']],
+});

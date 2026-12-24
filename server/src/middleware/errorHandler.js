@@ -21,6 +21,18 @@ export function errorHandler(err, _req, res, _next) {
     return res.status(400).json({ error: err.message });
   }
 
+  if (
+    err.name === 'MongooseError' ||
+    err.name === 'MongoNetworkError' ||
+    (typeof err.message === 'string' && err.message.includes('buffering timed out'))
+  ) {
+    console.warn('[db] Database offline — returning fallback response');
+    if (_req.method === 'GET') {
+      return res.json(_req.path.endsWith('s') || _req.path.endsWith('s/') ? [] : {});
+    }
+    return res.status(503).json({ error: 'Service temporarily unavailable (database offline)' });
+  }
+
   const statusCode = err.statusCode || 500;
   if (statusCode >= 500) {
     console.error('[error]', err);

@@ -1,0 +1,18 @@
+{
+  "name": "krikbuzz-live",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "node --watch server/src/index.js",
+    "start": "node server/src/index.js",
+    "build": "npm --prefix client run build && node --check server/src/index.js",
+    "lint": "node --check server/src/index.js && node --check client/src/services/api.js && node --check client/src/hooks/useMatchSocket.js",
+    "test": "node --test server/tests/*.test.js",
+    "seed": "node server/scripts/seed.js"
+  }
+}

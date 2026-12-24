@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { Match } from '../models/Match.js';
 import { Ball } from '../models/Ball.js';
-import { computeMatchScorecard } from '../services/scorecard.js';
+import { computeMatchScorecard, buildMatchStatsSnapshot } from '../services/scorecard.js';
+import { generateLiveGamePulse } from '../services/ai.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import {
   DEMO_MATCH_ID,
@@ -93,6 +94,32 @@ router.get('/:id/balls', async (req, res, next) => {
       .lean();
 
     return res.status(200).json({ balls });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * GET /api/matches/:id/live-pulse
+ * Returns recent & live game updates generated via Gemini (with honest live-stats fallback).
+ */
+router.get('/:id/live-pulse', async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const match = await Match.findOne({ matchId: id }).lean();
+    if (!match) {
+      return res.status(404).json({ error: `Match "${id}" not found` });
+    }
+
+    const balls = await Ball.find({ matchId: id })
+      .sort({ seq: 1 })
+      .select('-_id -__v')
+      .lean();
+
+    const statsSnapshot = buildMatchStatsSnapshot(match, balls);
+    const pulse = await generateLiveGamePulse(statsSnapshot, balls);
+
+    return res.status(200).json({ pulse });
   } catch (error) {
     return next(error);
   }

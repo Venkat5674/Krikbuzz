@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,11 +16,17 @@ import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import { ballEmitter, startSimulator, stopSimulator } from './services/simulator.js';
 import { initWebSocketHub, broadcastToMatch, closeWebSocketHub } from './ws/hub.js';
 import { Ball } from './models/Ball.js';
-import { getBallTotalRuns } from './services/scorecard.js';
+import { Match } from './models/Match.js';
+import { getBallTotalRuns, buildMatchStatsSnapshot } from './services/scorecard.js';
 import { scoreCompletedOver } from './services/predictions.js';
-import { generateBallCommentary, buildTemplateCommentary } from './services/ai.js';
+import {
+  generateBallCommentary,
+  buildTemplateCommentary,
+  generateLiveGamePulse,
+} from './services/ai.js';
 
 const COMMENTARY_MIN_INTERVAL_MS = 8000;
+const PULSE_MIN_INTERVAL_MS = 10000;
 
 export function createApp() {
   const app = express();
@@ -31,12 +38,41 @@ export function createApp() {
 
   app.use(
     cors({
-      origin: allowedOrigins.length === 1 && allowedOrigins[0] === '*' ? '*' : allowedOrigins,
+      origin: allowedOrigins.length === 1 && allowedOrigins[0] === '*' ? true : allowedOrigins,
       credentials: true,
     })
   );
 
   app.use(express.json({ limit: '1mb' }));
+
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const clientDistDir = path.resolve(__dirname, '../../client/dist');
+  const clientIndexPath = path.join(clientDistDir, 'index.html');
+  const hasBuiltClient = fs.existsSync(clientIndexPath);
+
+  if (!hasBuiltClient) {
+    app.get('/', (_req, res) => {
+      res.status(200).json({
+        name: 'Krikbuzz Live API',
+        status: 'ok',
+        websocket: '/ws?matchId=demo&since=0',
+        endpoints: [
+          'GET /api/health',
+          'POST /api/auth/signup',
+          'POST /api/auth/login',
+          'GET /api/matches',
+          'GET /api/matches/:id/balls?since=<seq>',
+          'GET /api/matches/:id/live-pulse',
+          'POST /api/matches/:id/simulate',
+          'POST /api/matches/:id/predictions',
+          'GET /api/matches/:id/leaderboard',
+          'GET /api/matches/:id/chat',
+          'POST /api/matches/:id/chat',
+          'POST /api/matches/:id/ask',
+        ],
+      });
+    });
+  }
 
   app.use('/api/health', healthRouter);
   app.use('/api/auth', authRouter);
@@ -44,6 +80,13 @@ export function createApp() {
   app.use('/api/matches', predictionsRouter);
   app.use('/api/matches', chatRouter);
   app.use('/api/matches', askRouter);
+
+  if (hasBuiltClient) {
+    app.use(express.static(clientDistDir));
+    app.get(/^\/(?!api(\/|$)|ws(\/|$)).*/, (_req, res) => {
+      res.sendFile(clientIndexPath);
+    });
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);
@@ -61,6 +104,7 @@ export async function startServer() {
   initWebSocketHub(server);
 
   let lastAiCommentaryAt = 0;
+  let lastPulseAt = 0;
 
   const onBall = (eventPayload) => {
     // 1. Immediately broadcast live ball so LLM/scoring latency never blocks the <1s feed.
@@ -129,13 +173,41 @@ export async function startServer() {
         console.error('[predictions] Over auto-scoring error:', err.message);
       });
     }
+
+    // 4. Broadcast live game pulse updates (Gemini-powered with honest live-stats fallback).
+    const isHighlightForPulse =
+      seq === 1 ||
+      Boolean(ball?.isWicket) ||
+      (ball?.runs || 0) >= 4 ||
+      (ball?.isLegal && ball?.ballInOver === 6);
+
+    if (isHighlightForPulse && Date.now() - lastPulseAt >= PULSE_MIN_INTERVAL_MS) {
+      lastPulseAt = Date.now();
+      void (async () => {
+        const [match, allBalls] = await Promise.all([
+          Match.findOne({ matchId }).lean(),
+          Ball.find({ matchId }).sort({ seq: 1 }).select('-_id -__v').lean(),
+        ]);
+        if (!match) return;
+        const statsSnapshot = buildMatchStatsSnapshot(match, allBalls);
+        const pulse = await generateLiveGamePulse(statsSnapshot, allBalls);
+        broadcastToMatch(matchId, {
+          type: 'live_pulse',
+          matchId,
+          seq,
+          pulse,
+        });
+      })().catch((err) => {
+        console.error('[ai] Async live pulse error:', err.message);
+      });
+    }
   };
   ballEmitter.on('ball', onBall);
 
   await startSimulator();
 
-  server.listen(env.port, () => {
-    console.log(`[server] Krikbuzz Live API + WS listening on http://localhost:${env.port}`);
+  server.listen(env.port, '0.0.0.0', () => {
+    console.log(`[server] Krikbuzz Live API + WS listening on http://0.0.0.0:${env.port}`);
   });
 
   const shutdown = async (signal) => {

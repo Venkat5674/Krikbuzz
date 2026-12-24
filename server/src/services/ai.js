@@ -15,22 +15,89 @@ const LOCAL_ABUSE_PATTERNS = [
 
 let cachedClient = null;
 let cachedKey = '';
+let rejectedApiKey = '';
 let commentaryCooldownUntil = 0;
 
+function extractErrorText(error) {
+  const parts = [];
+  if (error?.body !== undefined && error?.body !== null) {
+    parts.push(typeof error.body === 'string' ? error.body : JSON.stringify(error.body));
+  }
+  if (error?.message) {
+    parts.push(String(error.message));
+  }
+  if (error?.error?.message) {
+    parts.push(String(error.error.message));
+  }
+  return parts.join(' ').trim() || String(error || 'Unknown error');
+}
+
+function isInvalidKeyError(error) {
+  const text = extractErrorText(error);
+  const status = error?.status ?? error?.statusCode;
+  return (
+    text.includes('API_KEY_INVALID') ||
+    text.includes('API key not valid') ||
+    text.includes('API key expired') ||
+    text.includes('PERMISSION_DENIED') ||
+    status === 401 ||
+    status === 403
+  );
+}
+
+function handleAiError(error, scopeLabel) {
+  if (isInvalidKeyError(error)) {
+    if (rejectedApiKey !== env.geminiApiKey) {
+      rejectedApiKey = env.geminiApiKey;
+      console.warn(
+        `[ai] GEMINI_API_KEY rejected — switching ${scopeLabel} (and other AI features) to built-in fallbacks until a valid key is set.`
+      );
+    }
+    return;
+  }
+  const summary = formatAiError(error);
+  if (summary.startsWith('429')) {
+    commentaryCooldownUntil = Date.now() + 25_000;
+  }
+  console.warn(`[ai] ${scopeLabel} fallback (${summary})`);
+}
+
 function formatAiError(error) {
-  const msg = String(error?.message || error || 'Unknown error');
-  if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+  const status = error?.status ?? error?.statusCode;
+  const fullText = extractErrorText(error);
+
+  if (status === 429 || fullText.includes('429') || fullText.includes('RESOURCE_EXHAUSTED')) {
     return '429 Free Tier RPM limit reached — using template fallback';
   }
-  if (msg.includes('503') || msg.includes('UNAVAILABLE')) {
+  if (status === 503 || fullText.includes('503') || fullText.includes('UNAVAILABLE')) {
     return '503 Gemini service temporarily busy — using fallback';
   }
-  return msg.length > 140 ? `${msg.slice(0, 140)}...` : msg;
+
+  let readable = String(error?.message || error || 'Unknown error');
+  if (error?.body && typeof error.body === 'string') {
+    try {
+      const parsed = JSON.parse(error.body);
+      const first = Array.isArray(parsed) ? parsed[0] : parsed;
+      if (first?.error?.message) {
+        readable = `${status ? `${status} ` : ''}${first.error.message}`;
+      }
+    } catch {
+      readable = error.body;
+    }
+  }
+
+  return readable.length > 140 ? `${readable.slice(0, 140)}...` : readable;
 }
 
 function hasUsableApiKey() {
   const key = env.geminiApiKey.trim();
-  return Boolean(key && !key.startsWith('your-') && key !== 'placeholder');
+  if (!key || key.startsWith('your-') || key === 'placeholder') {
+    return false;
+  }
+  if (rejectedApiKey && rejectedApiKey === env.geminiApiKey) {
+    return false;
+  }
+  return true;
 }
 
 function getGenAIClient() {
@@ -39,7 +106,10 @@ function getGenAIClient() {
   }
   if (!cachedClient || cachedKey !== env.geminiApiKey) {
     cachedKey = env.geminiApiKey;
-    cachedClient = new GoogleGenAI({ apiKey: cachedKey });
+    cachedClient = new GoogleGenAI({
+      apiKey: cachedKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
   }
   return cachedClient;
 }
@@ -124,11 +194,7 @@ export async function generateBallCommentary(ball) {
     const text = response?.text?.trim();
     return text || buildTemplateCommentary(ball);
   } catch (error) {
-    const summary = formatAiError(error);
-    if (summary.startsWith('429')) {
-      commentaryCooldownUntil = Date.now() + 25_000;
-    }
-    console.warn(`[ai] Commentary fallback (${summary})`);
+    handleAiError(error, 'Commentary');
     return buildTemplateCommentary(ball);
   }
 }
@@ -193,8 +259,8 @@ export async function moderateChatMessage(text) {
 
     return { allowed: true, reason: 'ok' };
   } catch (error) {
-    // On LLM timeout or 429, fail open only because local profanity pre-check already passed.
-    console.warn(`[ai] Moderation fallback after local pass (${formatAiError(error)})`);
+    // On LLM timeout, 429, or invalid key, fail open only because local profanity pre-check already passed.
+    handleAiError(error, 'Moderation');
     return localResult;
   }
 }
@@ -266,7 +332,174 @@ export async function answerMatchQuestion(question, statsSnapshot) {
     const answer = response?.text?.trim();
     return answer || buildDeterministicQaFallback(question, statsSnapshot);
   } catch (error) {
-    console.warn(`[ai] Q&A fallback (${formatAiError(error)})`);
+    handleAiError(error, 'Q&A');
     return buildDeterministicQaFallback(question, statsSnapshot);
+  }
+}
+
+export function buildLivePulseFromSnapshot(statsSnapshot, recentBalls = []) {
+  const sc = statsSnapshot?.scorecard || { runs: 0, wickets: 0, overs: '0.0', runRate: '0.00', currentInnings: 1 };
+  const teams = statsSnapshot?.teams?.length >= 2 ? statsSnapshot.teams : ['IND', 'AUS'];
+  const battingTeam = sc.currentInnings === 1 ? teams[0] : teams[1];
+  const latest = recentBalls[recentBalls.length - 1] || null;
+  const lastSixRuns = recentBalls.slice(-6).reduce((sum, b) => sum + Number(b.totalRuns ?? b.runs ?? 0), 0);
+  const lastSixWickets = recentBalls.slice(-6).filter((b) => b.isWicket).length;
+  const boundaries = recentBalls.slice(-6).filter((b) => b.runs === 4 || b.runs === 6).length;
+
+  let headline = `${battingTeam} are ${sc.runs}/${sc.wickets} after ${sc.overs} overs (RR ${sc.runRate})`;
+  if (!latest) {
+    headline = `${statsSnapshot?.title || 'Live Match'} is ready for the opening delivery`;
+  } else if (latest.isWicket) {
+    headline = `Wicket! ${latest.bowler} strikes to remove ${latest.batter} — ${battingTeam} ${sc.runs}/${sc.wickets}`;
+  } else if (latest.runs === 6) {
+    headline = `Massive six by ${latest.batter}! ${battingTeam} surge to ${sc.runs}/${sc.wickets} (${sc.overs} ov)`;
+  } else if (latest.runs === 4) {
+    headline = `Boundary for ${latest.batter}! ${battingTeam} move to ${sc.runs}/${sc.wickets} at ${sc.runRate} RPO`;
+  }
+
+  const updates = [];
+  if (recentBalls.length > 0) {
+    updates.push({
+      label: 'Recent Momentum',
+      text: `${lastSixRuns} runs${boundaries > 0 ? ` (${boundaries} boundar${boundaries === 1 ? 'y' : 'ies'})` : ''} and ${lastSixWickets} wicket${lastSixWickets === 1 ? '' : 's'} from the last ${Math.min(6, recentBalls.length)} deliveries.`,
+    });
+  } else {
+    updates.push({
+      label: 'Recent Momentum',
+      text: 'Waiting for the first delivery to compute scoring tempo and phase splits.',
+    });
+  }
+
+  if (statsSnapshot?.topScorer) {
+    const top = statsSnapshot.topScorer;
+    updates.push({
+      label: 'Top Batter',
+      text: `${top.name} leads with ${top.runs} runs off ${top.ballsFaced} balls (SR ${top.strikeRate}).`,
+    });
+  } else {
+    updates.push({
+      label: 'Top Batter',
+      text: 'Batting leaders will appear as soon as the first ball is bowled.',
+    });
+  }
+
+  if (statsSnapshot?.bowlers?.length > 0) {
+    const bw = statsSnapshot.bowlers[0];
+    updates.push({
+      label: 'Lead Bowler',
+      text: `${bw.name} holds figures of ${bw.wickets}/${bw.runsConceded} in ${bw.overs} overs (Econ ${bw.economy}).`,
+    });
+  } else {
+    updates.push({
+      label: 'Lead Bowler',
+      text: 'Bowling figures update automatically after each legal delivery.',
+    });
+  }
+
+  return {
+    headline,
+    summary: latest
+      ? `Latest ball (${Math.max(0, (latest.over || 1) - 1)}.${latest.ballInOver || 1}): ${latest.commentary || `${latest.batter} scored ${latest.totalRuns ?? latest.runs ?? 0} off ${latest.bowler}.`}`
+      : 'Live match stream connected. Updates refresh automatically as deliveries arrive.',
+    updates,
+    source: 'stats',
+    model: 'live-stats',
+    notice: 'Live Gemini updates require a valid GEMINI_API_KEY in Settings > Secrets. Showing real-time computed match pulse.',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Generates a structured live game pulse update using the Gemini Interactions API (`gemini-helium`).
+ * Returns honest source metadata and never invents numbers outside MATCH_DATA.
+ */
+export async function generateLiveGamePulse(statsSnapshot, recentBalls = []) {
+  const client = getGenAIClient();
+  if (!client) {
+    return buildLivePulseFromSnapshot(statsSnapshot, recentBalls);
+  }
+
+  const compactRecent = recentBalls.slice(-8).map((b) => ({
+    seq: b.seq,
+    over: `${Math.max(0, (b.over || 1) - 1)}.${b.ballInOver || 1}`,
+    batter: b.batter,
+    bowler: b.bowler,
+    runs: b.runs,
+    totalRuns: b.totalRuns,
+    extraType: b.extraType || 'none',
+    isWicket: Boolean(b.isWicket),
+  }));
+
+  try {
+    const configuredModel = String(env.geminiModelQa || '').trim();
+    const isModernModel =
+      configuredModel.startsWith('gemini-helium') ||
+      configuredModel.startsWith('gemini-4-') ||
+      configuredModel.startsWith('gemini-3.5-flash-lite');
+    const pulseModel = isModernModel ? configuredModel : 'gemini-helium';
+
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: pulseModel,
+        store: false,
+        system_instruction:
+          'You are Krikbuzz Live broadcast desk AI. Write concise, exciting, strictly factual live match updates using ONLY the provided MATCH_DATA and RECENT_BALLS JSON. Never invent players, venues, or numbers. Return JSON matching the schema with a punchy headline (max 14 words), 1-sentence summary, and exactly 3 short updates.',
+        input: JSON.stringify({
+          MATCH_DATA: statsSnapshot,
+          RECENT_BALLS: compactRecent,
+        }),
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              headline: { type: 'string' },
+              summary: { type: 'string' },
+              updates: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    text: { type: 'string' },
+                  },
+                  required: ['label', 'text'],
+                },
+              },
+            },
+            required: ['headline', 'summary', 'updates'],
+          },
+        },
+      }),
+      QA_TIMEOUT_MS,
+      'Gemini live pulse'
+    );
+
+    const raw = (interaction?.output_text || '').trim().replace(/^```json\s*|\s*```$/g, '');
+    const parsed = JSON.parse(raw);
+
+    if (parsed?.headline && Array.isArray(parsed?.updates) && parsed.updates.length > 0) {
+      return {
+        headline: String(parsed.headline),
+        summary: String(parsed.summary || ''),
+        updates: parsed.updates.slice(0, 3).map((u) => ({
+          label: String(u.label || 'Live Update'),
+          text: String(u.text || ''),
+        })),
+        source: 'gemini',
+        model: pulseModel,
+        notice: null,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    return buildLivePulseFromSnapshot(statsSnapshot, recentBalls);
+  } catch (error) {
+    handleAiError(error, 'Live Pulse');
+    return buildLivePulseFromSnapshot(statsSnapshot, recentBalls);
   }
 }

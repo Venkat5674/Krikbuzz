@@ -10,10 +10,11 @@
     "seed": "node scripts/seed.js",
     "test": "node --test tests/*.test.js",
     "test:ws": "node tests/ws-load-test.js",
-    "test:day3": "node tests/day3-smoke.js"
+    "test:day3": "node tests/day3-smoke.js",
+    "check": "node --check src/index.js"
   },
   "dependencies": {
-    "@google/genai": "^1.0.0",
+    "@google/genai": "^2.4.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
