@@ -503,3 +503,90 @@ export async function generateLiveGamePulse(statsSnapshot, recentBalls = []) {
     return buildLivePulseFromSnapshot(statsSnapshot, recentBalls);
   }
 }
+
+export function buildInningsSummaryFallback(statsSnapshot, innings = 1) {
+  const teams = statsSnapshot?.teams?.length >= 2 ? statsSnapshot.teams : ['IND', 'AUS'];
+  const battingTeam = innings === 1 ? teams[0] : teams[1];
+  const bowlingTeam = innings === 1 ? teams[1] : teams[0];
+  const sc = statsSnapshot?.scorecard?.innings?.[innings] || statsSnapshot?.scorecard || {
+    runs: 0,
+    wickets: 0,
+    overs: '0.0',
+    runRate: '0.00',
+    extras: 0,
+  };
+
+  const innBatters = (statsSnapshot?.batters || []).filter((b) => b.innings === innings);
+  const innBowlers = (statsSnapshot?.bowlers || []).filter((b) => b.innings === innings);
+  const topBatter = innBatters[0] || statsSnapshot?.topScorer || null;
+  const topBowler = innBowlers[0] || statsSnapshot?.bowlers?.[0] || null;
+
+  const highlights = [
+    `${battingTeam} finished innings ${innings} at ${sc.runs}/${sc.wickets} in ${sc.overs} overs (RR ${sc.runRate}, ${sc.extras || 0} extras).`,
+    topBatter
+      ? `${topBatter.name} led the batting with ${topBatter.runs} runs off ${topBatter.ballsFaced} balls (SR ${topBatter.strikeRate}, ${topBatter.fours || 0}x4, ${topBatter.sixes || 0}x6).`
+      : `Scoring contributions were shared across the ${battingTeam} lineup.`,
+    topBowler
+      ? `${topBowler.name} topped ${bowlingTeam}'s bowling with ${topBowler.wickets}/${topBowler.runsConceded} in ${topBowler.overs} overs (Econ ${topBowler.economy}).`
+      : `${bowlingTeam} completed their overs with disciplined spells across phases.`,
+  ];
+
+  return {
+    innings,
+    title: `Innings ${innings} Summary · ${battingTeam} ${sc.runs}/${sc.wickets} (${sc.overs})`,
+    highlights,
+    source: 'stats',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Generates a grounded 3-bullet innings summary when an innings ends (G2).
+ * Uses Gemini when a valid GEMINI_API_KEY is available, with deterministic stats fallback.
+ */
+export async function generateInningsSummary(statsSnapshot, innings = 1) {
+  const fallback = buildInningsSummaryFallback(statsSnapshot, innings);
+  const client = getGenAIClient();
+  if (!client) {
+    return fallback;
+  }
+
+  try {
+    const response = await withTimeout(
+      client.models.generateContent({
+        model: env.geminiModelQa,
+        contents: JSON.stringify({
+          innings,
+          MATCH_DATA: statsSnapshot,
+        }),
+        config: {
+          systemInstruction:
+            'You are Krikbuzz Live broadcast desk AI. Summarize the completed innings using ONLY the provided MATCH_DATA JSON. NEVER invent players, venues, or numbers. Return strict JSON: {"highlights": ["...", "...", "..."]} containing exactly 3 crisp one-sentence highlights.',
+          responseMimeType: 'application/json',
+          temperature: 0.2,
+          maxOutputTokens: 300,
+        },
+      }),
+      QA_TIMEOUT_MS,
+      'Gemini innings summary'
+    );
+
+    const raw = (response?.text || '').trim().replace(/^```json\s*|\s*```$/g, '');
+    const parsed = JSON.parse(raw);
+
+    if (Array.isArray(parsed?.highlights) && parsed.highlights.length >= 3) {
+      return {
+        ...fallback,
+        highlights: parsed.highlights.slice(0, 3).map((line) => String(line).trim()).filter(Boolean),
+        source: 'gemini',
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    return fallback;
+  } catch (error) {
+    handleAiError(error, 'Innings Summary');
+    return fallback;
+  }
+}
+

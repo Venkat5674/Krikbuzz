@@ -49,6 +49,10 @@ const matchSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    inningsSummaries: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
   },
   {
     timestamps: true,
@@ -78,6 +82,7 @@ export const Match = createHybridModel(MatchModel, 'matches', {
     currentOver: 1,
     lastSeq: 0,
     loopCount: 0,
+    inningsSummaries: [],
   }),
   uniqueIndexes: [['matchId']],
   onBeforeSave(doc) {

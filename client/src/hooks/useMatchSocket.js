@@ -16,30 +16,50 @@ export function useMatchSocket({
   onChat,
   onLeaderboard,
   onLivePulse,
+  onInningsSummary,
 }) {
   const [status, setStatus] = useState('connecting'); // connecting | live | reconnecting | disconnected
   const [lastSeq, setLastSeq] = useState(initialSeq);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
 
   const lastSeqRef = useRef(initialSeq);
+  const seenSeqsRef = useRef(new Set());
   const attemptRef = useRef(0);
   const wsRef = useRef(null);
   const timerRef = useRef(null);
   const unmountedRef = useRef(false);
 
-  const handlersRef = useRef({ onBall, onCommentary, onChat, onLeaderboard, onLivePulse });
+  const handlersRef = useRef({
+    onBall,
+    onCommentary,
+    onChat,
+    onLeaderboard,
+    onLivePulse,
+    onInningsSummary,
+  });
   useEffect(() => {
-    handlersRef.current = { onBall, onCommentary, onChat, onLeaderboard, onLivePulse };
-  }, [onBall, onCommentary, onChat, onLeaderboard, onLivePulse]);
+    handlersRef.current = {
+      onBall,
+      onCommentary,
+      onChat,
+      onLeaderboard,
+      onLivePulse,
+      onInningsSummary,
+    };
+  }, [onBall, onCommentary, onChat, onLeaderboard, onLivePulse, onInningsSummary]);
 
   const syncSeq = useCallback((seq) => {
-    if (typeof seq === 'number' && seq > lastSeqRef.current) {
-      lastSeqRef.current = seq;
-      setLastSeq(seq);
+    if (typeof seq === 'number') {
+      seenSeqsRef.current.add(seq);
+      if (seq > lastSeqRef.current) {
+        lastSeqRef.current = seq;
+        setLastSeq(seq);
+      }
     }
   }, []);
 
   const resetSeq = useCallback((nextSeq = 0) => {
+    seenSeqsRef.current.clear();
     lastSeqRef.current = nextSeq;
     setLastSeq(nextSeq);
   }, []);
@@ -98,9 +118,10 @@ export function useMatchSocket({
           case 'ball': {
             const seq = payload.seq ?? payload.ball?.seq;
             if (typeof seq === 'number') {
-              if (seq <= lastSeqRef.current) {
+              if (seenSeqsRef.current.has(seq) || seq <= lastSeqRef.current) {
                 return;
               }
+              seenSeqsRef.current.add(seq);
               lastSeqRef.current = seq;
               setLastSeq(seq);
             }
@@ -118,6 +139,9 @@ export function useMatchSocket({
             break;
           case 'live_pulse':
             handlersRef.current.onLivePulse?.(payload);
+            break;
+          case 'innings_summary':
+            handlersRef.current.onInningsSummary?.(payload);
             break;
           default:
             break;

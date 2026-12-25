@@ -19,6 +19,7 @@ import {
   fetchChatHistory,
   fetchLivePulse,
   simulateMatch,
+  wakeBackend,
 } from './services/api.js';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
 import { BLOG_ARTICLES } from './data/cricketContent.js';
@@ -28,6 +29,7 @@ import Scoreboard from './components/Scoreboard.jsx';
 import HeroCarousel from './components/HeroCarousel.jsx';
 import MatchesStrip from './components/MatchesStrip.jsx';
 import LiveGamePulse from './components/LiveGamePulse.jsx';
+import InningsSummaryCard from './components/InningsSummaryCard.jsx';
 import BallFeed from './components/BallFeed.jsx';
 import PredictionsPanel from './components/PredictionsPanel.jsx';
 import Leaderboard from './components/Leaderboard.jsx';
@@ -127,6 +129,8 @@ export default function App() {
   const [loadingPulse, setLoadingPulse] = useState(true);
   const [refreshingPulse, setRefreshingPulse] = useState(false);
   const [pulseError, setPulseError] = useState('');
+  const [inningsSummary, setInningsSummary] = useState(null);
+  const [dismissedSummaryKey, setDismissedSummaryKey] = useState('');
 
   useEffect(() => {
     const isDark = theme === 'dark';
@@ -170,7 +174,14 @@ export default function App() {
     if (!msg) return;
     setChatMessages((prev) => {
       const id = msg.id || msg._id;
-      if (id && prev.some((m) => (m.id || m._id) === id)) {
+      const fallbackKey = `${msg.userName || 'Fan'}-${msg.createdAt || ''}-${msg.text || ''}`;
+      if (
+        prev.some((m) => {
+          const existingId = m.id || m._id;
+          if (id && existingId) return existingId === id;
+          return `${m.userName || 'Fan'}-${m.createdAt || ''}-${m.text || ''}` === fallbackKey;
+        })
+      ) {
         return prev;
       }
       return [...prev, msg];
@@ -209,9 +220,10 @@ export default function App() {
         currentOver: incomingBall.over || base.currentOver,
         lastSeq: Math.max(base.lastSeq || 0, payload.seq || incomingBall.seq || 0),
         status:
-          incomingBall.innings === 1 && incomingBall.isLegal && incomingBall.ballInOver === 6 && incomingBall.over >= 5
+          payload.status ||
+          (incomingBall.innings === 1 && incomingBall.isLegal && incomingBall.ballInOver === 6 && incomingBall.over >= 5
             ? 'innings_break'
-            : 'live',
+            : 'live'),
       };
     });
   }, []);
@@ -253,6 +265,19 @@ export default function App() {
     }
   }, []);
 
+  const handleInningsSummaryEvent = useCallback((payload) => {
+    if (Array.isArray(payload?.highlights) && payload.highlights.length > 0) {
+      setInningsSummary({
+        innings: payload.innings || 1,
+        title: payload.title || `Innings ${payload.innings || 1} Summary`,
+        highlights: payload.highlights,
+        source: payload.source || 'stats',
+        updatedAt: payload.updatedAt || new Date().toISOString(),
+      });
+      setDismissedSummaryKey('');
+    }
+  }, []);
+
   const refreshLivePulse = useCallback(async ({ manual = false } = {}) => {
     if (manual) {
       setRefreshingPulse(true);
@@ -281,6 +306,7 @@ export default function App() {
     onChat: handleChatEvent,
     onLeaderboard: handleLeaderboardEvent,
     onLivePulse: handleLivePulseEvent,
+    onInningsSummary: handleInningsSummaryEvent,
   });
 
   const bootstrapMatch = useCallback(async () => {
@@ -302,6 +328,9 @@ export default function App() {
         if (demoMatch.scorecard) {
           setScorecard(demoMatch.scorecard);
         }
+        if (Array.isArray(demoMatch.inningsSummaries) && demoMatch.inningsSummaries.length > 0) {
+          setInningsSummary(demoMatch.inningsSummaries[demoMatch.inningsSummaries.length - 1]);
+        }
       }
 
       const loadedBalls = Array.isArray(ballsData?.balls) ? ballsData.balls : [];
@@ -318,6 +347,7 @@ export default function App() {
   }, [syncSeq]);
 
   useEffect(() => {
+    void wakeBackend();
     void bootstrapMatch();
     void refreshLeaderboard();
     void refreshLivePulse();
@@ -379,6 +409,8 @@ export default function App() {
         setScorecard({ currentInnings: 1, runs: 0, wickets: 0, legalBalls: 0, overs: '0.0', runRate: '0.00', extras: 0, innings: {} });
         setBalls([]);
         setLastOverScored(null);
+        setInningsSummary(null);
+        setDismissedSummaryKey('');
         resetSeq(result.match.lastSeq || 0);
       }
     } catch (err) {
@@ -503,6 +535,17 @@ export default function App() {
               })}
             </div>
           </div>
+
+          {/* G2: Dismissible AI Innings Summary Card */}
+          {inningsSummary &&
+            dismissedSummaryKey !== `${inningsSummary.innings}:${inningsSummary.updatedAt || ''}` && (
+              <InningsSummaryCard
+                summary={inningsSummary}
+                onDismiss={() =>
+                  setDismissedSummaryKey(`${inningsSummary.innings}:${inningsSummary.updatedAt || ''}`)
+                }
+              />
+            )}
 
           {/* VIEW: Live Feed */}
           {activeTab === 'feed' && (

@@ -53,6 +53,7 @@ router.get('/', async (_req, res, next) => {
         currentOver: match.currentOver,
         lastSeq: match.lastSeq,
         loopCount: match.loopCount,
+        inningsSummaries: Array.isArray(match.inningsSummaries) ? match.inningsSummaries : [],
         scorecard,
       };
     });

@@ -159,7 +159,7 @@ export async function stepDemoSimulator() {
       const restarted = await Match.findOneAndUpdate(
         { matchId: DEMO_MATCH_ID },
         {
-          $set: { status: 'live', currentInnings: 1, currentOver: 1 },
+          $set: { status: 'live', currentInnings: 1, currentOver: 1, inningsSummaries: [] },
           $inc: { loopCount: 1 },
         },
         { returnDocument: 'after' }
@@ -275,6 +275,7 @@ export async function stepDemoSimulator() {
       type: 'ball',
       seq: ballPayload.seq,
       matchId: DEMO_MATCH_ID,
+      status: nextStatus,
       ball: ballPayload,
       scorecard,
     };
@@ -325,7 +326,7 @@ export async function resetDemoSimulator() {
     const restarted = await Match.findOneAndUpdate(
       { matchId: DEMO_MATCH_ID },
       {
-        $set: { status: 'live', currentInnings: 1, currentOver: 1 },
+        $set: { status: 'live', currentInnings: 1, currentOver: 1, inningsSummaries: [] },
         $inc: { loopCount: 1 },
       },
       { returnDocument: 'after' }

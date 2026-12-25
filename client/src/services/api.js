@@ -15,7 +15,11 @@ function resolveApiBase() {
 function resolveWsBase() {
   const configured = import.meta.env.VITE_WS_URL?.trim();
   if (configured) {
-    return configured.replace(/\/+$/, '');
+    const cleaned = configured.replace(/\/+$/, '');
+    if (typeof window !== 'undefined' && window.location.protocol === 'https:' && cleaned.startsWith('ws://')) {
+      return cleaned.replace(/^ws:\/\//i, 'wss://');
+    }
+    return cleaned;
   }
   if (typeof window !== 'undefined') {
     if (window.location.port === '5173') {
@@ -130,11 +134,13 @@ export async function apiFetch(path, { method = 'GET', body, token, signal } = {
         ? 'Please sign in to continue.'
         : response.status === 403
           ? 'You do not have permission for this action.'
-          : response.status === 429
-            ? 'Too many messages sent too quickly. Please wait a few seconds.'
-            : response.status === 422
-              ? 'Message blocked by moderation policy.'
-              : `Request failed (${response.status})`);
+          : response.status === 409
+            ? 'This over is already locked or you have already submitted a prediction for it.'
+            : response.status === 429
+              ? 'Too many messages sent too quickly. Please wait a few seconds.'
+              : response.status === 422
+                ? 'Message blocked by moderation policy.'
+                : `Request failed (${response.status})`);
 
     throw createApiError({
       status: response.status,
@@ -220,4 +226,12 @@ export async function askMatch(matchId = 'demo', question, token) {
 
 export async function fetchLivePulse(matchId = 'demo') {
   return apiFetch(`/api/matches/${encodeURIComponent(matchId)}/live-pulse`);
+}
+
+export async function wakeBackend() {
+  try {
+    return await apiFetch('/api/health');
+  } catch {
+    return null;
+  }
 }

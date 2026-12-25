@@ -23,6 +23,7 @@ import {
   generateBallCommentary,
   buildTemplateCommentary,
   generateLiveGamePulse,
+  generateInningsSummary,
 } from './services/ai.js';
 
 const COMMENTARY_MIN_INTERVAL_MS = 8000;
@@ -199,6 +200,38 @@ export async function startServer() {
         });
       })().catch((err) => {
         console.error('[ai] Async live pulse error:', err.message);
+      });
+    }
+
+    // 5. G2: Generate, persist & broadcast 3-bullet grounded innings summary when an innings ends.
+    if (eventPayload.status === 'innings_break' || eventPayload.status === 'completed') {
+      const completedInnings = ball?.innings || 1;
+      void (async () => {
+        const [match, allBalls] = await Promise.all([
+          Match.findOne({ matchId }).lean(),
+          Ball.find({ matchId }).sort({ seq: 1 }).select('-_id -__v').lean(),
+        ]);
+        if (!match) return;
+        const statsSnapshot = buildMatchStatsSnapshot(match, allBalls);
+        const summary = await generateInningsSummary(statsSnapshot, completedInnings);
+
+        const existing = Array.isArray(match.inningsSummaries)
+          ? match.inningsSummaries.filter((item) => item?.innings !== completedInnings)
+          : [];
+        const nextSummaries = [...existing, summary].sort((a, b) => a.innings - b.innings);
+        await Match.updateOne({ matchId }, { $set: { inningsSummaries: nextSummaries } });
+
+        broadcastToMatch(matchId, {
+          type: 'innings_summary',
+          matchId,
+          innings: summary.innings,
+          title: summary.title,
+          highlights: summary.highlights,
+          source: summary.source,
+          updatedAt: summary.updatedAt,
+        });
+      })().catch((err) => {
+        console.error('[ai] Async innings summary error:', err.message);
       });
     }
   };

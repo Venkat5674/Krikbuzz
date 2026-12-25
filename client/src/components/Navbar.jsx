@@ -74,17 +74,20 @@ export default function Navbar({
           </a>
 
           <span
-            className={`hidden items-center gap-1.5 text-xs font-medium xl:inline-flex whitespace-nowrap shrink-0 ${statusInfo.textClass}`}
+            className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${statusInfo.textClass}`}
             aria-live="polite"
             aria-label={`Stream connection status: ${statusInfo.label}`}
+            title={`Stream status: ${statusInfo.label}`}
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${statusInfo.dotClass}`} aria-hidden="true" />
-            {wsStatus === 'disconnected' ? (
-              <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{statusInfo.label}</span>
+            <span className={`h-2 w-2 rounded-full ${statusInfo.dotClass}`} aria-hidden="true" />
+            <span className="hidden xl:inline-flex items-center gap-1">
+              {wsStatus === 'disconnected' ? (
+                <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{statusInfo.label}</span>
+            </span>
           </span>
         </div>
 
