@@ -1,10 +1,13 @@
+import Redis from 'ioredis';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Ball } from '../models/Ball.js';
 import { Match } from '../models/Match.js';
 import { computeMatchScorecard } from '../services/scorecard.js';
+import { env } from '../config/env.js';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const MAX_REPLAY_BALLS = 500;
+const REDIS_CHANNEL_PREFIX = 'match:';
 
 /**
  * Per-match subscriber rooms: Map<matchId, Set<WebSocket>>.
@@ -12,6 +15,12 @@ const MAX_REPLAY_BALLS = 500;
 const rooms = new Map();
 let wssInstance = null;
 let heartbeatTimer = null;
+
+// G1: Separate Redis clients for publishing and pattern-subscribing across Node instances.
+let redisPublisher = null;
+let redisSubscriber = null;
+let redisReady = false;
+const SERVER_ID = env.serverId;
 
 function parseSinceParam(rawSince) {
   if (rawSince === null || rawSince === undefined || rawSince === '') {
@@ -147,10 +156,10 @@ async function replayAndGoLive(ws, matchId, since) {
 }
 
 /**
- * Broadcasts a pre-serialized payload to every client watching `matchId`.
+ * Broadcasts a pre-serialized payload ONLY to WebSocket clients connected to this Node instance.
  * Sockets still in `BUFFERING` queue ball events into `ws.buffer` instead of sending early.
  */
-export function broadcastToMatch(matchId, payload) {
+export function broadcastLocal(matchId, payload) {
   const room = rooms.get(matchId);
   if (!room || room.size === 0) {
     return;
@@ -185,6 +194,119 @@ export function broadcastToMatch(matchId, payload) {
       ws.terminate();
     }
   }
+}
+
+/**
+ * Broadcasts to local clients immediately, then publishes to Redis channel `match:<matchId>`
+ * tagged with `SERVER_ID` so peer instances fan out without echoing back to this instance.
+ */
+export function broadcastToMatch(matchId, payload) {
+  // 1. Immediate local delivery for sub-second latency on this instance.
+  broadcastLocal(matchId, payload);
+
+  // 2. Cross-instance fan-out via Redis Pub/Sub when enabled.
+  if (redisPublisher && redisReady) {
+    const envelope = JSON.stringify({ serverId: SERVER_ID, payload });
+    redisPublisher.publish(`${REDIS_CHANNEL_PREFIX}${matchId}`, envelope).catch((err) => {
+      console.warn(`[redis] Publish failed on match "${matchId}" (continuing local):`, err.message);
+    });
+  }
+}
+
+export const broadcast = broadcastToMatch;
+
+function createRedisClient(label) {
+  const client = new Redis(env.redisUrl, {
+    lazyConnect: true,
+    maxRetriesPerRequest: 1,
+    enableReadyCheck: true,
+    connectTimeout: 5000,
+    retryStrategy(times) {
+      if (times > 3) return null;
+      return Math.min(times * 500, 2000);
+    },
+  });
+
+  client.on('error', (err) => {
+    console.warn(`[redis] ${label} error: ${err.message}`);
+  });
+
+  return client;
+}
+
+/**
+ * Initializes optional G1 Redis Pub/Sub scaling. Falls back cleanly to local in-memory
+ * broadcasting if `REDIS_URL` is blank or unreachable so local dev/tests never break.
+ */
+export async function initRedisPubSub() {
+  if (!env.redisUrl) {
+    console.log(`[redis] REDIS_URL not set — running WS hub in local in-memory mode (serverId=${SERVER_ID})`);
+    return false;
+  }
+
+  if (redisPublisher && redisSubscriber && redisReady) {
+    return true;
+  }
+
+  const pub = createRedisClient('publisher');
+  const sub = createRedisClient('subscriber');
+
+  try {
+    await Promise.all([pub.connect(), sub.connect()]);
+    await sub.psubscribe(`${REDIS_CHANNEL_PREFIX}*`);
+
+    sub.on('pmessage', (_pattern, channel, rawMessage) => {
+      let envelope;
+      try {
+        envelope = JSON.parse(rawMessage);
+      } catch {
+        return;
+      }
+
+      // Deduplicate: skip events originated by this same Node instance (already delivered locally).
+      if (!envelope || envelope.serverId === SERVER_ID) {
+        return;
+      }
+
+      const matchId = channel.startsWith(REDIS_CHANNEL_PREFIX)
+        ? channel.slice(REDIS_CHANNEL_PREFIX.length)
+        : '';
+      if (!matchId || !envelope.payload) {
+        return;
+      }
+
+      broadcastLocal(matchId, envelope.payload);
+    });
+
+    redisPublisher = pub;
+    redisSubscriber = sub;
+    redisReady = true;
+    console.log(`[redis] Pub/Sub connected (serverId=${SERVER_ID}, pattern=${REDIS_CHANNEL_PREFIX}*)`);
+    return true;
+  } catch (error) {
+    console.warn(
+      `[redis] Unavailable (${error.message}) — falling back to local in-memory WS broadcasting`
+    );
+    redisReady = false;
+    pub.disconnect();
+    sub.disconnect();
+    redisPublisher = null;
+    redisSubscriber = null;
+    return false;
+  }
+}
+
+export async function closeRedisPubSub() {
+  redisReady = false;
+  const pub = redisPublisher;
+  const sub = redisSubscriber;
+  redisPublisher = null;
+  redisSubscriber = null;
+
+  await Promise.allSettled([
+    pub ? pub.quit().catch(() => pub.disconnect()) : Promise.resolve(),
+    sub ? sub.quit().catch(() => sub.disconnect()) : Promise.resolve(),
+  ]);
 }
 
 /**
@@ -264,7 +386,9 @@ export function initWebSocketHub(httpServer) {
   return wss;
 }
 
-export function closeWebSocketHub() {
+export async function closeWebSocketHub() {
+  await closeRedisPubSub();
+
   return new Promise((resolve) => {
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);

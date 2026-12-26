@@ -14,10 +14,19 @@ import chatRouter from './routes/chat.js';
 import askRouter from './routes/ask.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import { ballEmitter, startSimulator, stopSimulator } from './services/simulator.js';
-import { initWebSocketHub, broadcastToMatch, closeWebSocketHub } from './ws/hub.js';
+import {
+  initWebSocketHub,
+  initRedisPubSub,
+  broadcastToMatch,
+  closeWebSocketHub,
+} from './ws/hub.js';
 import { Ball } from './models/Ball.js';
 import { Match } from './models/Match.js';
-import { getBallTotalRuns, buildMatchStatsSnapshot } from './services/scorecard.js';
+import {
+  getBallTotalRuns,
+  buildMatchStatsSnapshot,
+  buildInningsSummarySnapshot,
+} from './services/scorecard.js';
 import { scoreCompletedOver } from './services/predictions.js';
 import {
   generateBallCommentary,
@@ -103,6 +112,7 @@ export async function startServer() {
   // Attach the native `ws` WebSocket hub to the same HTTP server/port as Express.
   const server = http.createServer(app);
   initWebSocketHub(server);
+  await initRedisPubSub();
 
   let lastAiCommentaryAt = 0;
   let lastPulseAt = 0;
@@ -203,7 +213,8 @@ export async function startServer() {
       });
     }
 
-    // 5. G2: Generate, persist & broadcast 3-bullet grounded innings summary when an innings ends.
+    // 5. G2: Build deterministic innings snapshot (runs, wickets, overs, top batter/bowler, boundaries),
+    // generate 3 grounded highlights asynchronously, persist on Match, and broadcast via WS + Redis.
     if (eventPayload.status === 'innings_break' || eventPayload.status === 'completed') {
       const completedInnings = ball?.innings || 1;
       void (async () => {
@@ -212,8 +223,8 @@ export async function startServer() {
           Ball.find({ matchId }).sort({ seq: 1 }).select('-_id -__v').lean(),
         ]);
         if (!match) return;
-        const statsSnapshot = buildMatchStatsSnapshot(match, allBalls);
-        const summary = await generateInningsSummary(statsSnapshot, completedInnings);
+        const inningsSnapshot = buildInningsSummarySnapshot(match, allBalls, completedInnings);
+        const summary = await generateInningsSummary(inningsSnapshot);
 
         const existing = Array.isArray(match.inningsSummaries)
           ? match.inningsSummaries.filter((item) => item?.innings !== completedInnings)
@@ -228,7 +239,7 @@ export async function startServer() {
           title: summary.title,
           highlights: summary.highlights,
           source: summary.source,
-          updatedAt: summary.updatedAt,
+          createdAt: summary.createdAt,
         });
       })().catch((err) => {
         console.error('[ai] Async innings summary error:', err.message);

@@ -244,3 +244,66 @@ export function buildMatchStatsSnapshot(match, balls = []) {
     phaseTotals,
   };
 }
+
+/**
+ * Builds a deterministic single-innings JSON snapshot (runs, wickets, overs, top batter,
+ * top bowler, and total boundaries) strictly from persisted ball records for G2 AI summaries.
+ */
+export function buildInningsSummarySnapshot(match, balls = [], targetInnings = 1) {
+  const innings = Number(targetInnings || 1);
+  const inningsBalls = balls.filter((b) => Number(b.innings || 1) === innings);
+  const fullSnapshot = buildMatchStatsSnapshot(match, inningsBalls);
+  const teams =
+    match?.teams?.length >= 2
+      ? match.teams
+      : [match?.teamA || 'IND', match?.teamB || 'AUS'];
+
+  const sc = fullSnapshot.scorecard?.innings?.[innings] || fullSnapshot.scorecard;
+  const innBatters = fullSnapshot.batters.filter((b) => b.innings === innings);
+  const innBowlers = fullSnapshot.bowlers.filter((b) => b.innings === innings);
+
+  let fours = 0;
+  let sixes = 0;
+  for (const ball of inningsBalls) {
+    const batRuns = Number(ball.runs || 0);
+    if (batRuns === 4) fours += 1;
+    if (batRuns === 6) sixes += 1;
+  }
+
+  return {
+    matchId: match?.matchId || 'demo',
+    innings,
+    battingTeam: innings === 1 ? teams[0] : teams[1],
+    bowlingTeam: innings === 1 ? teams[1] : teams[0],
+    runs: sc.runs,
+    wickets: sc.wickets,
+    overs: sc.overs,
+    runRate: sc.runRate,
+    extras: sc.extras || 0,
+    topBatter: innBatters[0]
+      ? {
+          name: innBatters[0].name,
+          runs: innBatters[0].runs,
+          ballsFaced: innBatters[0].ballsFaced,
+          strikeRate: innBatters[0].strikeRate,
+          fours: innBatters[0].fours,
+          sixes: innBatters[0].sixes,
+        }
+      : null,
+    topBowler: innBowlers[0]
+      ? {
+          name: innBowlers[0].name,
+          wickets: innBowlers[0].wickets,
+          runsConceded: innBowlers[0].runsConceded,
+          overs: innBowlers[0].overs,
+          economy: innBowlers[0].economy,
+        }
+      : null,
+    boundaries: {
+      fours,
+      sixes,
+      total: fours + sixes,
+    },
+  };
+}
+

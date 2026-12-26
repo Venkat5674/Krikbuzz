@@ -21,6 +21,7 @@ export function useMatchSocket({
   const [status, setStatus] = useState('connecting'); // connecting | live | reconnecting | disconnected
   const [lastSeq, setLastSeq] = useState(initialSeq);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const [inningsSummaries, setInningsSummaries] = useState([]);
 
   const lastSeqRef = useRef(initialSeq);
   const seenSeqsRef = useRef(new Set());
@@ -62,6 +63,7 @@ export function useMatchSocket({
     seenSeqsRef.current.clear();
     lastSeqRef.current = nextSeq;
     setLastSeq(nextSeq);
+    setInningsSummaries([]);
   }, []);
 
   useEffect(() => {
@@ -140,9 +142,24 @@ export function useMatchSocket({
           case 'live_pulse':
             handlersRef.current.onLivePulse?.(payload);
             break;
-          case 'innings_summary':
+          case 'innings_summary': {
+            if (Array.isArray(payload.highlights) && payload.highlights.length > 0) {
+              const entry = {
+                innings: payload.innings || 1,
+                title: payload.title || `Innings ${payload.innings || 1} Summary`,
+                highlights: payload.highlights,
+                source: payload.source || 'stats',
+                createdAt: payload.createdAt || payload.updatedAt || new Date().toISOString(),
+              };
+              setInningsSummaries((prev) =>
+                [...prev.filter((item) => item.innings !== entry.innings), entry].sort(
+                  (a, b) => a.innings - b.innings
+                )
+              );
+            }
             handlersRef.current.onInningsSummary?.(payload);
             break;
+          }
           default:
             break;
         }
@@ -206,6 +223,7 @@ export function useMatchSocket({
     status,
     lastSeq,
     reconnectAttempt,
+    inningsSummaries,
     syncSeq,
     resetSeq,
     reconnectNow,

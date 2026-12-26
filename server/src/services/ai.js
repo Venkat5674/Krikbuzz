@@ -504,31 +504,53 @@ export async function generateLiveGamePulse(statsSnapshot, recentBalls = []) {
   }
 }
 
-export function buildInningsSummaryFallback(statsSnapshot, innings = 1) {
-  const teams = statsSnapshot?.teams?.length >= 2 ? statsSnapshot.teams : ['IND', 'AUS'];
-  const battingTeam = innings === 1 ? teams[0] : teams[1];
-  const bowlingTeam = innings === 1 ? teams[1] : teams[0];
-  const sc = statsSnapshot?.scorecard?.innings?.[innings] || statsSnapshot?.scorecard || {
-    runs: 0,
-    wickets: 0,
-    overs: '0.0',
-    runRate: '0.00',
-    extras: 0,
-  };
+export function buildInningsSummaryFallback(snapshot, fallbackInnings) {
+  // Accept either the dedicated single-innings snapshot (G2) or the full match stats snapshot.
+  const isDedicated =
+    snapshot &&
+    typeof snapshot.runs === 'number' &&
+    snapshot.boundaries &&
+    !snapshot.scorecard;
 
-  const innBatters = (statsSnapshot?.batters || []).filter((b) => b.innings === innings);
-  const innBowlers = (statsSnapshot?.bowlers || []).filter((b) => b.innings === innings);
-  const topBatter = innBatters[0] || statsSnapshot?.topScorer || null;
-  const topBowler = innBowlers[0] || statsSnapshot?.bowlers?.[0] || null;
+  const innings = Number(fallbackInnings ?? snapshot?.innings ?? 1);
+  const battingTeam = isDedicated
+    ? snapshot.battingTeam || (innings === 1 ? 'IND' : 'AUS')
+    : (snapshot?.teams?.[innings === 1 ? 0 : 1] || (innings === 1 ? 'IND' : 'AUS'));
+  const bowlingTeam = isDedicated
+    ? snapshot.bowlingTeam || (innings === 1 ? 'AUS' : 'IND')
+    : (snapshot?.teams?.[innings === 1 ? 1 : 0] || (innings === 1 ? 'AUS' : 'IND'));
+
+  const sc = isDedicated
+    ? snapshot
+    : snapshot?.scorecard?.innings?.[innings] || snapshot?.scorecard || {
+        runs: 0,
+        wickets: 0,
+        overs: '0.0',
+        runRate: '0.00',
+        extras: 0,
+      };
+
+  const topBatter = isDedicated
+    ? snapshot.topBatter
+    : (snapshot?.batters || []).find((b) => b.innings === innings) || snapshot?.topScorer || null;
+  const topBowler = isDedicated
+    ? snapshot.topBowler
+    : (snapshot?.bowlers || []).find((b) => b.innings === innings) || snapshot?.bowlers?.[0] || null;
+
+  const boundaries = isDedicated
+    ? snapshot.boundaries
+    : { fours: 0, sixes: 0, total: 0 };
+
+  const createdAt = new Date().toISOString();
 
   const highlights = [
-    `${battingTeam} finished innings ${innings} at ${sc.runs}/${sc.wickets} in ${sc.overs} overs (RR ${sc.runRate}, ${sc.extras || 0} extras).`,
+    `${battingTeam} finished innings ${innings} at ${sc.runs}/${sc.wickets} in ${sc.overs} overs (RR ${sc.runRate}) with ${boundaries.total} boundaries (${boundaries.fours}x4, ${boundaries.sixes}x6).`,
     topBatter
-      ? `${topBatter.name} led the batting with ${topBatter.runs} runs off ${topBatter.ballsFaced} balls (SR ${topBatter.strikeRate}, ${topBatter.fours || 0}x4, ${topBatter.sixes || 0}x6).`
-      : `Scoring contributions were shared across the ${battingTeam} lineup.`,
+      ? `${topBatter.name} led the batting with ${topBatter.runs} off ${topBatter.ballsFaced} balls (SR ${topBatter.strikeRate}).`
+      : `Batting contributions were shared across the ${battingTeam} lineup.`,
     topBowler
-      ? `${topBowler.name} topped ${bowlingTeam}'s bowling with ${topBowler.wickets}/${topBowler.runsConceded} in ${topBowler.overs} overs (Econ ${topBowler.economy}).`
-      : `${bowlingTeam} completed their overs with disciplined spells across phases.`,
+      ? `${topBowler.name} led ${bowlingTeam}'s attack with ${topBowler.wickets}/${topBowler.runsConceded} in ${topBowler.overs} overs (Econ ${topBowler.economy}).`
+      : `${bowlingTeam} completed their overs across all phases.`,
   ];
 
   return {
@@ -536,16 +558,16 @@ export function buildInningsSummaryFallback(statsSnapshot, innings = 1) {
     title: `Innings ${innings} Summary · ${battingTeam} ${sc.runs}/${sc.wickets} (${sc.overs})`,
     highlights,
     source: 'stats',
-    updatedAt: new Date().toISOString(),
+    createdAt,
   };
 }
 
 /**
  * Generates a grounded 3-bullet innings summary when an innings ends (G2).
- * Uses Gemini when a valid GEMINI_API_KEY is available, with deterministic stats fallback.
+ * Accepts a deterministic JSON snapshot computed from MongoDB so the model cannot fabricate facts.
  */
-export async function generateInningsSummary(statsSnapshot, innings = 1) {
-  const fallback = buildInningsSummaryFallback(statsSnapshot, innings);
+export async function generateInningsSummary(snapshot, fallbackInnings) {
+  const fallback = buildInningsSummaryFallback(snapshot, fallbackInnings);
   const client = getGenAIClient();
   if (!client) {
     return fallback;
@@ -556,12 +578,11 @@ export async function generateInningsSummary(statsSnapshot, innings = 1) {
       client.models.generateContent({
         model: env.geminiModelQa,
         contents: JSON.stringify({
-          innings,
-          MATCH_DATA: statsSnapshot,
+          INNINGS_SNAPSHOT: snapshot,
         }),
         config: {
           systemInstruction:
-            'You are Krikbuzz Live broadcast desk AI. Summarize the completed innings using ONLY the provided MATCH_DATA JSON. NEVER invent players, venues, or numbers. Return strict JSON: {"highlights": ["...", "...", "..."]} containing exactly 3 crisp one-sentence highlights.',
+            'Produce exactly 3 short, punchy highlight bullet points based strictly on the provided JSON snapshot. Never invent player names, numbers, or events not present in the data. Return strict JSON: {"highlights": ["...", "...", "..."]}.',
           responseMimeType: 'application/json',
           temperature: 0.2,
           maxOutputTokens: 300,
@@ -579,7 +600,7 @@ export async function generateInningsSummary(statsSnapshot, innings = 1) {
         ...fallback,
         highlights: parsed.highlights.slice(0, 3).map((line) => String(line).trim()).filter(Boolean),
         source: 'gemini',
-        updatedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
       };
     }
 

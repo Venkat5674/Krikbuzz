@@ -272,7 +272,7 @@ export default function App() {
         title: payload.title || `Innings ${payload.innings || 1} Summary`,
         highlights: payload.highlights,
         source: payload.source || 'stats',
-        updatedAt: payload.updatedAt || new Date().toISOString(),
+        createdAt: payload.createdAt || payload.updatedAt || new Date().toISOString(),
       });
       setDismissedSummaryKey('');
     }
@@ -538,11 +538,14 @@ export default function App() {
 
           {/* G2: Dismissible AI Innings Summary Card */}
           {inningsSummary &&
-            dismissedSummaryKey !== `${inningsSummary.innings}:${inningsSummary.updatedAt || ''}` && (
+            dismissedSummaryKey !==
+              `${inningsSummary.innings}:${inningsSummary.createdAt || inningsSummary.updatedAt || ''}` && (
               <InningsSummaryCard
                 summary={inningsSummary}
                 onDismiss={() =>
-                  setDismissedSummaryKey(`${inningsSummary.innings}:${inningsSummary.updatedAt || ''}`)
+                  setDismissedSummaryKey(
+                    `${inningsSummary.innings}:${inningsSummary.createdAt || inningsSummary.updatedAt || ''}`
+                  )
                 }
               />
             )}

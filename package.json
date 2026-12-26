@@ -14,5 +14,8 @@
     "lint": "node --check server/src/index.js && node --check client/src/services/api.js && node --check client/src/hooks/useMatchSocket.js",
     "test": "node --test server/tests/*.test.js",
     "seed": "node server/scripts/seed.js"
+  },
+  "dependencies": {
+    "ioredis": "^6.2.0"
   }
 }
