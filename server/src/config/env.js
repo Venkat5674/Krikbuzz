@@ -38,9 +38,9 @@ export const env = {
   geminiModelFast: process.env.GEMINI_MODEL_FAST || 'gemini-3.5-flash-lite',
   geminiModelQa: process.env.GEMINI_MODEL_QA || 'gemini-3.5-flash-lite',
   simulatorIntervalMs: parsePositiveInt(process.env.SIMULATOR_INTERVAL_MS, 3000),
-  redisUrl: (process.env.REDIS_URL || '').trim(),
+  redisUrl: (process.env.REDIS_URL || '').trim().replace(/^["']|["']$/g, ''),
   serverId:
-    (process.env.SERVER_ID || '').trim() ||
+    (process.env.SERVER_ID || '').trim().replace(/^["']|["']$/g, '') ||
     `krikbuzz-${process.pid}-${crypto.randomBytes(4).toString('hex')}`,
 };
 

@@ -2,6 +2,14 @@
 
 Real-time, mobile-first cricket match centre with AI built for the **India AI Open 2026 — Full Stack Developer (Build Track)**.
 
+## Live Deployment
+
+- **Frontend (Vercel):** [https://krikbuzz-one-rho.vercel.app/](https://krikbuzz-one-rho.vercel.app/)
+- **Backend API (Render):** [https://krikbuzz-cf1u.onrender.com/](https://krikbuzz-cf1u.onrender.com/)
+- **Health Check:** [https://krikbuzz-cf1u.onrender.com/api/health](https://krikbuzz-cf1u.onrender.com/api/health)
+- **WebSocket Stream:** `wss://krikbuzz-cf1u.onrender.com/ws?matchId=demo&since=0`
+- **Source Repository:** [https://github.com/Venkat5674/Krikbuzz](https://github.com/Venkat5674/Krikbuzz)
+
 ## Monorepo Layout
 
 - `server/` — Node.js + Express + Mongoose + `ws` + `@google/genai` backend (with automatic in-memory fallback when `MONGODB_URI` is unset/placeholder)
@@ -44,17 +52,18 @@ Real-time, mobile-first cricket match centre with AI built for the **India AI Op
    ```
    *(Or run `npm --prefix client run build` to compile `client/dist`, which Express serves on the same port as the API and `/ws`.)*
 
-## Production Deployment (Day 5 — Vercel + Render + UptimeRobot)
+## Production Deployment (Day 5–6 — Vercel + Render + UptimeRobot)
 
-1. **Backend on Render (Web Service):**
+1. **Backend on Render (Web Service):** `https://krikbuzz-cf1u.onrender.com/`
    - Root Directory: `server` | Build Command: `npm install` | Start Command: `npm start`
-   - Env vars: `PORT`, `MONGODB_URI`, `JWT_SECRET`, `GEMINI_API_KEY`, `CLIENT_ORIGIN` (your Vercel URL), plus optional `REDIS_URL` & `SERVER_ID` for **G1** multi-instance WebSocket scaling (falls back automatically to local in-memory mode when blank/unreachable).
+   - Env vars: `PORT`, `MONGODB_URI`, `JWT_SECRET`, `GEMINI_API_KEY`, `CLIENT_ORIGIN=https://krikbuzz-one-rho.vercel.app`, plus optional `REDIS_URL` (`rediss://...` TCP/TLS URL, not the Upstash REST `https://` URL) & `SERVER_ID` for **G1** multi-instance WebSocket scaling (falls back automatically to local in-memory mode when blank/unreachable).
+   - *Atlas Note:* Allow `0.0.0.0/0` in MongoDB Atlas → Network Access so Render free-tier dynamic outbound IPs can connect.
 2. **UptimeRobot Keep-Alive:**
-   - HTTP(S) monitor pinging `https://<your-render-url>/api/health` every 10 minutes.
-3. **Frontend on Vercel:**
+   - HTTP(S) monitor pinging `https://krikbuzz-cf1u.onrender.com/api/health` every 10 minutes.
+3. **Frontend on Vercel:** `https://krikbuzz-one-rho.vercel.app/`
    - Root Directory: `client` | Framework Preset: `Vite` | Build Command: `npm run build` | Output Directory: `dist`
    - SPA fallback configured via `client/vercel.json` (`/(.*) -> /index.html`).
-   - Env vars: `VITE_API_URL=https://<your-render-url>` and `VITE_WS_URL=wss://<your-render-url>` (`wss://` required on HTTPS; client also auto-upgrades `ws://` → `wss://`).
+   - Env vars: `VITE_API_URL=https://krikbuzz-cf1u.onrender.com` and `VITE_WS_URL=wss://krikbuzz-cf1u.onrender.com` (`wss://` required on HTTPS; client also auto-upgrades `ws://` → `wss://`).
 
 ## Testing & Verification
 
@@ -101,6 +110,7 @@ Verified benchmarks:
 - **Day 3 (Complete):** Over predictions with locking & duplicate prevention, 6th-legal-ball auto-scoring (`10`/`3`/`0`) + leaderboard aggregation, sliding-window chat rate limiter (`429`), Gemini AI chat moderation (`422`), non-blocking async commentary (`type: "commentary"` with 429 cooldown & RPM pacing), and grounded "Ask the Match" Q&A.
 - **Day 4 (Complete):** Pure JavaScript (`.jsx` / `.js` only) responsive mobile & desktop React frontend inside `client/`, JWT auth modal with `localStorage` persistence and admin-only `Step Ball`/`Reset` controls, auto-reconnecting `useMatchSocket.js` hook (`since=<lastSeq>` + exponential backoff), full-width live scoreboard below hero carousel with Light and pure Black Dark theme toggle, ball-by-ball feed with async AI commentary, over predictions & live leaderboard, moderated fan chat with inline `429` cooldown and `422` warnings, grounded "Ask the Match" drawer/page with Web Speech API voice input bonus, `LiveGamePulse` updates (`GET /api/matches/:id/live-pulse` + WS `live_pulse`), `GET /api/matches/:id/chat` history endpoint (with in-memory `.limit()` support), loading/empty/error states, keyboard (`Enter`) submit, ARIA labels, and Day 4 QA audit verification.
 - **Day 5 (Complete — Ready to Deploy):** Full end-to-end connection alignment audit across all REST/WS contracts, **G2 AI Innings Summary Card** (`buildInningsSummarySnapshot` with runs/wickets/overs/top batter/top bowler/boundary totals, `generateInningsSummary()` + 3-highlight deterministic fallback, `Match.inningsSummaries` persistence with `createdAt`, WS `type: "innings_summary"` broadcast, `useMatchSocket.js` `inningsSummaries` state, and dismissible `InningsSummaryCard.jsx`), **G1 Redis Pub/Sub WS Scaling** (`ioredis` publisher/subscriber on `match:*` with `serverId` echo deduplication in `server/src/ws/hub.js`, `REDIS_URL` & `SERVER_ID` in `server/.env.example`, and automatic local in-memory fallback), `wakeBackend()` health ping on mount, HTTPS-safe `ws://` → `wss://` auto-upgrade, explicit `409 Conflict` fallback message, `Set`-based `seq` deduplication in `useMatchSocket.js`, mobile/tablet live connection dot in `Navbar.jsx`, server-driven `status` transitions, hardened chat deduplication, `client/vercel.json` SPA fallback config, and Day 5 build/test/security checks passed.
+- **Day 6 (Complete — Live & Hardened):** Deployed frontend to Vercel (`https://krikbuzz-one-rho.vercel.app/`) and backend API + WebSocket server to Render (`https://krikbuzz-cf1u.onrender.com/`). Audited live Render startup logs and hardened production connection handling: stripped accidental surrounding quotes from `REDIS_URL` and `SERVER_ID` in `server/src/config/env.js`, added `redis://`/`rediss://` protocol validation (catching Upstash `https://` REST URL misconfiguration), explicit TLS config for `rediss://`, and detailed underlying error logging in `server/src/ws/hub.js`. Documented MongoDB Atlas IP whitelist (`0.0.0.0/0` for Render free tier) and Upstash TCP/TLS `rediss://` setup.
 
 ## AI Usage Log
 
@@ -109,3 +119,12 @@ Verified benchmarks:
 - **Day 3:** Built prediction scoring/locking, MongoDB leaderboard aggregation, sliding-window chat rate limiter, and Gemini AI services (`gemini-3.5-flash-lite` for async commentary, chat moderation, and deterministic-snapshot Q&A with template fallbacks, 429 cooldown, and Free Tier RPM pacing) using Google Antigravity following `krikbuzz_live_architecture_day3.pdf`.
 - **Day 4:** Built the pure JavaScript (`.jsx` / `.js` only) React + Vite + Tailwind CSS v4 frontend inside `client/` using Google AI Studio Build mode following `krikbuzz_live_architecture_day4.pdf` — including `api.js`, `useMatchSocket.js`, `AuthModal.jsx`, `Navbar.jsx`, `Scoreboard.jsx`, `BallFeed.jsx`, `PredictionsPanel.jsx`, `Leaderboard.jsx`, `FanChat.jsx`, `AskMatchDrawer.jsx` (with Web Speech API voice input bonus), `LiveGamePulse.jsx`, `HeroCarousel.jsx`, `MatchesStrip.jsx`, `PlayersSpotlight.jsx`, `ArticlesSection.jsx`, `CountryFlag.jsx`, Light/Black theme toggle, and generated editorial cricket images under `client/public/images/`. Upgraded `@google/genai` to `^2.4.0` for Interactions API live pulse updates (`gemini-helium` with honest live-stats fallback), hardened `BadRequestError` parsing and in-memory DB fallback handling, added `GET /api/matches/:id/chat` + in-memory `.limit()` support, and verified all unit tests, 50-client WS load/replay tests, Day 3 smoke checks, pure-JS scan, secret scan, and Vite production build.
 - **Day 5:** Conducted the final integration audit, hardening pass, and optional G1/G2 implementation in Google AI Studio Build mode following `krikbuzz_live_architecture_day5.pdf` — implemented **G2** end-to-end (`buildInningsSummarySnapshot` with boundary counts in `scorecard.js`, `Match.inningsSummaries`, `generateInningsSummary()` + stats fallback in `ai.js`, WS `innings_summary` broadcast in `index.js`, `status` propagation in `simulator.js`, `inningsSummaries` exposure in `routes/matches.js`, `inningsSummaries` state in `useMatchSocket.js`, and dismissible `InningsSummaryCard.jsx`), implemented **G1** Redis Pub/Sub cross-instance WS bridge (`ioredis` in `server/package.json`, `REDIS_URL`/`SERVER_ID` in `env.js` & `server/.env.example`, dual pub/sub clients with `match:*` `psubscribe`, `broadcastLocal`, `serverId` echo deduplication, and safe in-memory fallback in `server/src/ws/hub.js`, initialized in `server/src/index.js`), added `wakeBackend()`, HTTPS `ws://` → `wss://` auto-upgrade, `409` fallback, `client/vercel.json`, and re-verified `compile_applet`, `lint_applet`, unit tests, 50-client WS load/replay, Day 3 smoke checks, zero `.ts`/`.tsx` files, and zero hardcoded secrets.
+- **Day 6:** Deployed live to Vercel & Render and resolved production startup issues with AI assistance in Google AI Studio Build mode — diagnosed Render log failures (MongoDB Atlas dynamic IP whitelisting and Upstash `rediss://` TCP URL vs `https://` REST credentials), hardened `server/src/config/env.js` (stripping surrounding quotes) and `server/src/ws/hub.js` (protocol guard, explicit TLS for `rediss://`, and detailed connection error reporting), verified `compile_applet`, `lint_applet`, invalid-URL fallback behavior, and `12/12` unit tests, and finalized `README.md` with live URLs and overall project conclusion.
+
+## Conclusion
+
+**Krikbuzz Live** delivers a complete, production-deployed real-time cricket match centre for the **India AI Open 2026 — Full Stack Developer (Build Track)**. Across six days, the project progressed from database schema design and deterministic scorecard math to a sub-second WebSocket replay engine, gamified over predictions, moderated fan chat, grounded Gemini AI experiences, a pure-JavaScript responsive mobile + desktop UI, optional horizontal scaling, and live cloud deployment.
+
+- **All Mandatory Requirements Complete (`M1`–`M7`):** JWT Auth & RBAC (`fan` / `admin`), always-live looping simulator with exact legal-ball math, 3-phase `BUFFERING -> DB REPLAY -> LIVE` WebSocket hub (`50/50` clients in `<20ms`), locked & duplicate-safe over predictions with live leaderboard scoring, rate-limited (`429`) & AI-moderated (`422`) fan chat, non-blocking AI commentary & strictly grounded "Ask the Match" Q&A, and an accessible pure `.jsx`/`.js` React interface (zero TypeScript).
+- **Bonus & Good-to-Have Features Complete (`G1`, `G2`, Voice, Live Pulse):** Optional **G1** Redis Pub/Sub cross-instance WS scaling with safe in-memory fallback, **G2** grounded 3-highlight AI Innings Summary Card persisted on `Match`, Web Speech API voice input for "Ask the Match", and real-time `LiveGamePulse` updates.
+- **Resilient & Verified in Production:** Gracefully falls back when external keys (`MONGODB_URI`, `GEMINI_API_KEY`, `REDIS_URL`) are missing or unreachable, keeps zero secrets in source control, and is live at **[https://krikbuzz-one-rho.vercel.app/](https://krikbuzz-one-rho.vercel.app/)** backed by **[https://krikbuzz-cf1u.onrender.com/](https://krikbuzz-cf1u.onrender.com/)**.

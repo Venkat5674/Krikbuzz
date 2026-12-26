@@ -215,12 +215,14 @@ export function broadcastToMatch(matchId, payload) {
 
 export const broadcast = broadcastToMatch;
 
-function createRedisClient(label) {
+function createRedisClient(label, onErrorDetail) {
+  const isTls = env.redisUrl.startsWith('rediss://');
   const client = new Redis(env.redisUrl, {
     lazyConnect: true,
     maxRetriesPerRequest: 1,
     enableReadyCheck: true,
     connectTimeout: 5000,
+    ...(isTls ? { tls: {} } : {}),
     retryStrategy(times) {
       if (times > 3) return null;
       return Math.min(times * 500, 2000);
@@ -228,7 +230,9 @@ function createRedisClient(label) {
   });
 
   client.on('error', (err) => {
-    console.warn(`[redis] ${label} error: ${err.message}`);
+    const detail = err?.message || String(err);
+    onErrorDetail?.(detail);
+    console.warn(`[redis] ${label} error: ${detail}`);
   });
 
   return client;
@@ -244,12 +248,24 @@ export async function initRedisPubSub() {
     return false;
   }
 
+  if (!/^rediss?:\/\//i.test(env.redisUrl)) {
+    console.warn(
+      '[redis] REDIS_URL must start with redis:// or rediss:// (do not use the Upstash https:// REST URL) — falling back to local in-memory WS broadcasting'
+    );
+    return false;
+  }
+
   if (redisPublisher && redisSubscriber && redisReady) {
     return true;
   }
 
-  const pub = createRedisClient('publisher');
-  const sub = createRedisClient('subscriber');
+  let lastErrorDetail = '';
+  const recordError = (msg) => {
+    if (msg && !lastErrorDetail) lastErrorDetail = msg;
+  };
+
+  const pub = createRedisClient('publisher', recordError);
+  const sub = createRedisClient('subscriber', recordError);
 
   try {
     await Promise.all([pub.connect(), sub.connect()]);
@@ -284,8 +300,9 @@ export async function initRedisPubSub() {
     console.log(`[redis] Pub/Sub connected (serverId=${SERVER_ID}, pattern=${REDIS_CHANNEL_PREFIX}*)`);
     return true;
   } catch (error) {
+    const reason = lastErrorDetail || error.message;
     console.warn(
-      `[redis] Unavailable (${error.message}) — falling back to local in-memory WS broadcasting`
+      `[redis] Unavailable (${reason}) — falling back to local in-memory WS broadcasting`
     );
     redisReady = false;
     pub.disconnect();
